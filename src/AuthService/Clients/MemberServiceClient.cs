@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 
-namespace AuthService.Services;
+namespace AuthService.Clients;
 
 public class MemberServiceClient
 {

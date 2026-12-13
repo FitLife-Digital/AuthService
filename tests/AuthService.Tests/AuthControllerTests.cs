@@ -11,6 +11,7 @@ using Moq;
 using Moq.Protected;
 using System.Security.Claims;
 using System.Net;
+using AuthService.Clients;
 
 namespace AuthService.Tests;
 
