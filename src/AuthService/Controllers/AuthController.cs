@@ -10,6 +10,8 @@ using System.Security.Claims;
 using System.Text;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
+using AuthService.Clients;
+
 
 namespace AuthService.Controllers;
 

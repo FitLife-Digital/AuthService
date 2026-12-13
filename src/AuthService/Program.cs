@@ -8,6 +8,7 @@ using Microsoft.IdentityModel.Tokens;
 using VaultSharp;
 using VaultSharp.V1.AuthMethods.Token;
 using VaultSharp.V1.Commons;
+using AuthService.Clients;
 
 var builder = WebApplication.CreateBuilder(args);
 
