@@ -11,3 +11,6 @@ tests/
 **/.env.*
 **/*.pfx
 **/*.key
+**/*.pem
+**/*.p12
+**/secrets.json
