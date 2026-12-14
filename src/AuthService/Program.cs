@@ -19,8 +19,16 @@ string vaultToken = builder.Configuration["VAULT_TOKEN"]
 string vaultAddr = builder.Configuration["VAULT_ADDR"]
     ?? throw new InvalidOperationException("VAULT_ADDR mangler");
 
+// Accepter Vaults selvsignerede certifikat (kun i udvikling)
+var httpClientHandler = new HttpClientHandler();
+httpClientHandler.ServerCertificateCustomValidationCallback =
+    (message, cert, chain, errors) => true;
+
 var authMethod = new TokenAuthMethodInfo(vaultToken);
-var vaultSettings = new VaultClientSettings(vaultAddr, authMethod);
+var vaultSettings = new VaultClientSettings(vaultAddr, authMethod)
+{
+    MyHttpClientProviderFunc = handler => new HttpClient(httpClientHandler)
+};
 
 IVaultClient vaultClient = new VaultClient(vaultSettings);
 
