@@ -140,7 +140,6 @@ app.UseAuthorization();
 // Enable controller endpoints
 app.MapControllers();
 
-app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }));
 
 // Start the application
 app.Run();
