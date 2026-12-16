@@ -28,6 +28,12 @@ public class UserRepository : IUserRepository
             new CreateIndexModel<User>(indexKeys, indexOptions));
     }
 
+    public async Task<List<User>> GetAllAsync()
+    {
+        return await _users.Find(_ => true)
+            .ToListAsync();
+    }
+
     public async Task<User?> GetByIdAsync(string id)
     {
         return await _users.Find(u => u.Id == id)
@@ -48,5 +54,11 @@ public class UserRepository : IUserRepository
     public async Task CreateAsync(User user)
     {
         await _users.InsertOneAsync(user);
+    }
+
+    public async Task<bool> DeleteAsync(string id)
+    {
+        var result = await _users.DeleteOneAsync(u => u.Id == id);
+        return result.DeletedCount > 0;
     }
 }

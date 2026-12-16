@@ -105,6 +105,33 @@ public class AuthController : ControllerBase
         });
     }
 
+    // GET: /api/auth/users
+    // Only admins can retrieve all user accounts
+    [Authorize(Roles = "Admin")]
+    [HttpGet("users")]
+    public async Task<IActionResult> GetAllUsers()
+    {
+        var users = await _userRepository.GetAllAsync();
+
+        var response = users
+            .OrderBy(u => u.Email)
+            .Select(u => new UserResponse
+            {
+                Id = u.Id,
+                Email = u.Email,
+                Role = u.Role,
+                MemberId = u.MemberId,
+                CreatedAt = u.CreatedAt
+            })
+            .ToList();
+
+        _logger.LogInformation(
+            "Retrieved {Count} user accounts",
+            response.Count);
+
+        return Ok(response);
+    }
+
     // POST: /api/auth/users
     // Only admins can create new user accounts
     [Authorize(Roles = "Admin")]
@@ -276,6 +303,45 @@ public class AuthController : ControllerBase
                 MemberId = user.MemberId,
                 CreatedAt = user.CreatedAt
             });
+    }
+
+    // DELETE: /api/auth/users/{id}
+    // Only admins can delete user accounts (cannot delete own account)
+    [Authorize(Roles = "Admin")]
+    [HttpDelete("users/{id}")]
+    public async Task<IActionResult> DeleteUser(string id)
+    {
+        var currentUserId = User.FindFirst("sub")?.Value
+            ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+        if (!string.IsNullOrWhiteSpace(currentUserId) &&
+            string.Equals(currentUserId, id, StringComparison.Ordinal))
+        {
+            _logger.LogWarning(
+                "User deletion failed: admin attempted to delete own account");
+
+            return BadRequest(CreateError(
+                400,
+                "Cannot delete your own account",
+                "CANNOT_DELETE_SELF"));
+        }
+
+        var deleted = await _userRepository.DeleteAsync(id);
+
+        if (!deleted)
+        {
+            _logger.LogWarning(
+                "User deletion failed: user not found");
+
+            return NotFound(CreateError(
+                404,
+                "User not found",
+                "USER_NOT_FOUND"));
+        }
+
+        _logger.LogInformation("User deleted successfully");
+
+        return NoContent();
     }
 
     // GET: /api/auth/me

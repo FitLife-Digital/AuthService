@@ -397,4 +397,104 @@ public class AuthControllerTests
             r => r.CreateAsync(It.IsAny<User>()),
             Times.Never);
     }
+
+    // Test 11: GetAllUsers returns sorted UserResponse list
+    [TestMethod]
+    public async Task GetAllUsers_ShouldReturnSortedUserResponses()
+    {
+        var memberId = ObjectId.GenerateNewId().ToString();
+        var users = new List<User>
+        {
+            new(ObjectId.GenerateNewId().ToString(), "trainer@fitlife.dk", "hash1", Role.Trainer, null),
+            new(ObjectId.GenerateNewId().ToString(), "member@fitlife.dk", "hash2", Role.Member, memberId)
+        };
+
+        _repository
+            .Setup(r => r.GetAllAsync())
+            .ReturnsAsync(users);
+
+        var result = await _controller.GetAllUsers();
+
+        Assert.IsInstanceOfType(result, typeof(OkObjectResult));
+        var ok = (OkObjectResult)result;
+        var response = (List<UserResponse>)ok.Value!;
+
+        Assert.AreEqual(2, response.Count);
+        Assert.AreEqual("member@fitlife.dk", response[0].Email);
+        Assert.AreEqual(Role.Member, response[0].Role);
+        Assert.AreEqual(memberId, response[0].MemberId);
+        Assert.AreEqual("trainer@fitlife.dk", response[1].Email);
+    }
+
+    // Test 12: DeleteUser deletes another existing user and returns 204
+    [TestMethod]
+    public async Task DeleteUser_WithExistingOtherUser_ShouldReturnNoContent()
+    {
+        var adminId = ObjectId.GenerateNewId().ToString();
+        var targetId = ObjectId.GenerateNewId().ToString();
+
+        var claims = new List<Claim> { new Claim("sub", adminId) };
+        _controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"))
+            }
+        };
+
+        _repository
+            .Setup(r => r.DeleteAsync(targetId))
+            .ReturnsAsync(true);
+
+        var result = await _controller.DeleteUser(targetId);
+
+        Assert.IsInstanceOfType(result, typeof(NoContentResult));
+        _repository.Verify(r => r.DeleteAsync(targetId), Times.Once);
+    }
+
+    // Test 13: DeleteUser returns 404 when user does not exist
+    [TestMethod]
+    public async Task DeleteUser_WithUnknownUser_ShouldReturnNotFound()
+    {
+        var adminId = ObjectId.GenerateNewId().ToString();
+        var missingId = ObjectId.GenerateNewId().ToString();
+
+        var claims = new List<Claim> { new Claim("sub", adminId) };
+        _controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"))
+            }
+        };
+
+        _repository
+            .Setup(r => r.DeleteAsync(missingId))
+            .ReturnsAsync(false);
+
+        var result = await _controller.DeleteUser(missingId);
+
+        Assert.IsInstanceOfType(result, typeof(NotFoundObjectResult));
+    }
+
+    // Test 14: DeleteUser prevents admin from deleting own account
+    [TestMethod]
+    public async Task DeleteUser_OwnAccount_ShouldReturnBadRequest()
+    {
+        var adminId = ObjectId.GenerateNewId().ToString();
+
+        var claims = new List<Claim> { new Claim("sub", adminId) };
+        _controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"))
+            }
+        };
+
+        var result = await _controller.DeleteUser(adminId);
+
+        Assert.IsInstanceOfType(result, typeof(BadRequestObjectResult));
+        _repository.Verify(r => r.DeleteAsync(It.IsAny<string>()), Times.Never);
+    }
 }
