@@ -9,7 +9,7 @@ using MongoDB.Driver;
 using System.Security.Claims;
 using System.Text;
 using System.Net.Http.Headers;
-using System.Text.RegularExpressions;
+
 using AuthService.Clients;
 
 
@@ -116,7 +116,7 @@ public class AuthController : ControllerBase
 
         // Validate member ID format if provided
         if (request.MemberId != null &&
-            !Regex.IsMatch(request.MemberId, "^[a-f0-9]{24}$"))
+            !ObjectId.TryParse(request.MemberId, out _))
         {
             return BadRequest(CreateError(
                 400,
