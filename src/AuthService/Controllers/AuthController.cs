@@ -246,8 +246,8 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> Me()
     {
         // Get user ID from the JWT
-        var userId = User.FindFirst(
-            ClaimTypes.NameIdentifier)?.Value;
+        var userId = User.FindFirst("sub")?.Value
+                     ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
         if (userId == null)
         {
