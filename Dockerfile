@@ -21,6 +21,9 @@ EXPOSE 8080
 # Copy the published application
 COPY --from=build /app/publish .
 
+# Create a writable directory for NLog files
+RUN mkdir -p /app/logs && chown $APP_UID /app/logs
+
 # Run as a non-root user
 USER $APP_UID
 

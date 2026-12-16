@@ -12,6 +12,7 @@ using Moq.Protected;
 using System.Security.Claims;
 using System.Net;
 using AuthService.Clients;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AuthService.Tests;
 
@@ -48,11 +49,13 @@ public class AuthControllerTests
             "FitLife-Test-Secret-Key-For-Unit-Testing-Only"
         );
 
+        // Create the controller with a test logger
         _controller = new AuthController(
             _repository.Object,
             _passwordService,
             jwtService,
-            memberServiceClient
+            memberServiceClient,
+            NullLogger<AuthController>.Instance
         );
 
         // Simulate an HTTP request with an Admin token

@@ -9,138 +9,165 @@ using VaultSharp;
 using VaultSharp.V1.AuthMethods.Token;
 using VaultSharp.V1.Commons;
 using AuthService.Clients;
+using NLog;
+using NLog.Web;
 
-var builder = WebApplication.CreateBuilder(args);
+// Initialize NLog for application logging
+var logger = NLog.LogManager.Setup()
+    .LoadConfigurationFromAppSettings()
+    .GetCurrentClassLogger();
 
-// Connect to Vault
-string vaultToken = builder.Configuration["VAULT_TOKEN"]
-    ?? throw new InvalidOperationException("VAULT_TOKEN mangler");
+logger.Info("Starting AuthService");
 
-string vaultAddr = builder.Configuration["VAULT_ADDR"]
-    ?? throw new InvalidOperationException("VAULT_ADDR mangler");
-
-// Accepter Vaults selvsignerede certifikat (kun i udvikling)
-var httpClientHandler = new HttpClientHandler();
-httpClientHandler.ServerCertificateCustomValidationCallback =
-    (message, cert, chain, errors) => true;
-
-var authMethod = new TokenAuthMethodInfo(vaultToken);
-var vaultSettings = new VaultClientSettings(vaultAddr, authMethod)
+try
 {
-    MyHttpClientProviderFunc = handler => new HttpClient(httpClientHandler)
-};
+    var builder = WebApplication.CreateBuilder(args);
 
-IVaultClient vaultClient = new VaultClient(vaultSettings);
+    // Replace default logging providers with NLog
+    builder.Logging.ClearProviders();
+    builder.Host.UseNLog();
 
-// Register Vault client for dependency injection
-builder.Services.AddSingleton<IVaultClient>(vaultClient);
+    // Connect to Vault
+    string vaultToken = builder.Configuration["VAULT_TOKEN"]
+        ?? throw new InvalidOperationException("VAULT_TOKEN mangler");
 
-// Read JWT issuer and secret from Vault
-Secret<SecretData> jwtSecret =
-    await vaultClient.V1.Secrets.KeyValue.V2
-        .ReadSecretAsync(path: "jwt", mountPoint: "secret");
+    string vaultAddr = builder.Configuration["VAULT_ADDR"]
+        ?? throw new InvalidOperationException("VAULT_ADDR mangler");
 
-string myIssuer = jwtSecret.Data.Data["Issuer"].ToString()!;
-string mySecret = jwtSecret.Data.Data["Secret"].ToString()!;
+    // Accepter Vaults selvsignerede certifikat (kun i udvikling)
+    var httpClientHandler = new HttpClientHandler();
+    httpClientHandler.ServerCertificateCustomValidationCallback =
+        (message, cert, chain, errors) => true;
 
-// Controllers and JSON enum conversion
-builder.Services.AddControllers()
-    .AddJsonOptions(options =>
+    var authMethod = new TokenAuthMethodInfo(vaultToken);
+    var vaultSettings = new VaultClientSettings(vaultAddr, authMethod)
     {
-        options.JsonSerializerOptions.Converters.Add(
-            new JsonStringEnumConverter(allowIntegerValues: false));
-    });
+        MyHttpClientProviderFunc = handler => new HttpClient(httpClientHandler)
+    };
 
-builder.Services.AddOpenApi();
+    IVaultClient vaultClient = new VaultClient(vaultSettings);
 
-// Enable standardized error responses
-builder.Services.AddProblemDetails();
+    // Register Vault client for dependency injection
+    builder.Services.AddSingleton<IVaultClient>(vaultClient);
 
-// MongoDB connection
-builder.Services.AddSingleton<IMongoClient>(_ =>
-    new MongoClient(
-        builder.Configuration["MongoDB:ConnectionString"]
-        ?? throw new InvalidOperationException(
-            "MongoDB connection string is missing.")));
+    // Read JWT issuer and secret from Vault
+    Secret<SecretData> jwtSecret =
+        await vaultClient.V1.Secrets.KeyValue.V2
+            .ReadSecretAsync(path: "jwt", mountPoint: "secret");
 
-builder.Services.AddSingleton<IMongoDatabase>(sp =>
-    sp.GetRequiredService<IMongoClient>()
-        .GetDatabase("AuthDb"));
+    string myIssuer = jwtSecret.Data.Data["Issuer"].ToString()!;
+    string mySecret = jwtSecret.Data.Data["Secret"].ToString()!;
 
-// Dependency injection
-builder.Services.AddScoped<IUserRepository, UserRepository>();
-builder.Services.AddScoped<PasswordService>();
-
-// Configure HTTP communication with MemberService
-builder.Services.AddHttpClient<MemberServiceClient>(client =>
-{
-    client.BaseAddress = new Uri(
-        builder.Configuration["MemberService:BaseUrl"]
-        ?? "http://localhost:5004/");
-
-    client.Timeout = TimeSpan.FromSeconds(5);
-})
-.ConfigurePrimaryHttpMessageHandler(() =>
-    new HttpClientHandler
-    {
-        AllowAutoRedirect = false
-    });
-
-// Service for generating JWT tokens
-builder.Services.AddSingleton<JwtService>(
-    new JwtService(myIssuer, mySecret));
-
-// Configure JWT validation
-builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.MapInboundClaims = true;
-        options.TokenValidationParameters = new TokenValidationParameters
+    // Controllers and JSON enum conversion
+    builder.Services.AddControllers()
+        .AddJsonOptions(options =>
         {
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
+            options.JsonSerializerOptions.Converters.Add(
+                new JsonStringEnumConverter(allowIntegerValues: false));
+        });
 
-            ValidIssuer = myIssuer,
-            ValidAudience = "fitlife-api",
+    builder.Services.AddOpenApi();
 
-            IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(mySecret))
-        };
-    });
+    // Enable standardized error responses
+    builder.Services.AddProblemDetails();
 
-// Enable authorization
-builder.Services.AddAuthorization();
+    // MongoDB connection
+    builder.Services.AddSingleton<IMongoClient>(_ =>
+        new MongoClient(
+            builder.Configuration["MongoDB:ConnectionString"]
+            ?? throw new InvalidOperationException(
+                "MongoDB connection string is missing.")));
 
-// Build the application
-var app = builder.Build();
+    builder.Services.AddSingleton<IMongoDatabase>(sp =>
+        sp.GetRequiredService<IMongoClient>()
+            .GetDatabase("AuthDb"));
 
-// Handle unexpected errors
-app.UseExceptionHandler();
+    // Dependency injection
+    builder.Services.AddScoped<IUserRepository, UserRepository>();
+    builder.Services.AddScoped<PasswordService>();
 
-// Return ProblemDetails for empty error responses
-app.UseStatusCodePages();
+    // Configure HTTP communication with MemberService
+    builder.Services.AddHttpClient<MemberServiceClient>(client =>
+    {
+        client.BaseAddress = new Uri(
+            builder.Configuration["MemberService:BaseUrl"]
+            ?? "http://localhost:5004/");
 
-// Create initial admin account if configured
-await AdminSeeder.SeedAsync(app.Services);
+        client.Timeout = TimeSpan.FromSeconds(5);
+    })
+    .ConfigurePrimaryHttpMessageHandler(() =>
+        new HttpClientHandler
+        {
+            AllowAutoRedirect = false
+        });
 
-// OpenAPI documentation
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
+    // Service for generating JWT tokens
+    builder.Services.AddSingleton<JwtService>(
+        new JwtService(myIssuer, mySecret));
+
+    // Configure JWT validation
+    builder.Services
+        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer(options =>
+        {
+            options.MapInboundClaims = true;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+
+                ValidIssuer = myIssuer,
+                ValidAudience = "fitlife-api",
+
+                IssuerSigningKey = new SymmetricSecurityKey(
+                    Encoding.UTF8.GetBytes(mySecret))
+            };
+        });
+
+    // Enable authorization
+    builder.Services.AddAuthorization();
+
+    // Build the application
+    var app = builder.Build();
+
+    // Handle unexpected errors
+    app.UseExceptionHandler();
+
+    // Return ProblemDetails for empty error responses
+    app.UseStatusCodePages();
+
+    // Create initial admin account if configured
+    await AdminSeeder.SeedAsync(app.Services);
+
+    // OpenAPI documentation
+    if (app.Environment.IsDevelopment())
+    {
+        app.MapOpenApi();
+    }
+
+    app.UseHttpsRedirection();
+
+    // Authenticate users before checking permissions
+    app.UseAuthentication();
+    app.UseAuthorization();
+
+    // Enable controller endpoints
+    app.MapControllers();
+
+
+    // Start the application
+    app.Run();
 }
-
-app.UseHttpsRedirection();
-
-// Authenticate users before checking permissions
-app.UseAuthentication();
-app.UseAuthorization();
-
-// Enable controller endpoints
-app.MapControllers();
-
-
-// Start the application
-app.Run();
+catch (Exception ex)
+{
+    // Log unexpected application failures
+    logger.Error(ex, "AuthService stopped unexpectedly");
+    throw;
+}
+finally
+{
+    // Flush logs and release logging resources
+    NLog.LogManager.Shutdown();
+}

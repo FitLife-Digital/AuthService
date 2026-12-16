@@ -12,7 +12,6 @@ using System.Net.Http.Headers;
 
 using AuthService.Clients;
 
-
 namespace AuthService.Controllers;
 
 [ApiController]
@@ -24,18 +23,21 @@ public class AuthController : ControllerBase
     private readonly PasswordService _passwordService;
     private readonly JwtService _jwtService;
     private readonly MemberServiceClient _memberServiceClient;
+    private readonly ILogger<AuthController> _logger;
 
     // Dependency injection
     public AuthController(
         IUserRepository userRepository,
         PasswordService passwordService,
         JwtService jwtService,
-        MemberServiceClient memberServiceClient)
+        MemberServiceClient memberServiceClient,
+        ILogger<AuthController> logger)
     {
         _userRepository = userRepository;
         _passwordService = passwordService;
         _jwtService = jwtService;
         _memberServiceClient = memberServiceClient;
+        _logger = logger;
     }
 
     // Create standardized error responses
@@ -63,6 +65,8 @@ public class AuthController : ControllerBase
         // Check password length for BCrypt
         if (Encoding.UTF8.GetByteCount(request.Password) > 72)
         {
+            _logger.LogWarning("Login failed: invalid password length");
+
             return BadRequest(CreateError(
                 400,
                 "Password is too long",
@@ -78,6 +82,8 @@ public class AuthController : ControllerBase
             !_passwordService.VerifyPassword(
                 request.Password, user.PasswordHash))
         {
+            _logger.LogWarning("Login failed: invalid credentials");
+
             return Unauthorized(CreateError(
                 401,
                 "Invalid credentials",
@@ -86,6 +92,9 @@ public class AuthController : ControllerBase
 
         // Generate JWT token
         var token = _jwtService.GenerateToken(user);
+
+        // Log successful authentication
+        _logger.LogInformation("User login successful");
 
         // Return token valid for 60 minutes
         return Ok(new TokenResponse
@@ -108,6 +117,9 @@ public class AuthController : ControllerBase
             !Enum.IsDefined(request.Role.Value) ||
             Encoding.UTF8.GetByteCount(request.Password) > 72)
         {
+            _logger.LogWarning(
+                "User creation failed: invalid role or password length");
+
             return BadRequest(CreateError(
                 400,
                 "Invalid role or password",
@@ -118,6 +130,9 @@ public class AuthController : ControllerBase
         if (request.MemberId != null &&
             !ObjectId.TryParse(request.MemberId, out _))
         {
+            _logger.LogWarning(
+                "User creation failed: invalid member ID");
+
             return BadRequest(CreateError(
                 400,
                 "Invalid member ID",
@@ -130,6 +145,9 @@ public class AuthController : ControllerBase
 
         if (existingUser != null)
         {
+            _logger.LogWarning(
+                "User creation failed: email already exists");
+
             return Conflict(CreateError(
                 409,
                 "Email already exists",
@@ -140,6 +158,9 @@ public class AuthController : ControllerBase
         if (request.Role == Role.Member &&
             !ObjectId.TryParse(request.MemberId, out _))
         {
+            _logger.LogWarning(
+                "User creation failed: valid member ID required");
+
             return BadRequest(CreateError(
                 400,
                 "Valid member ID is required",
@@ -159,6 +180,9 @@ public class AuthController : ControllerBase
                     "Bearer", StringComparison.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(header.Parameter))
             {
+                _logger.LogWarning(
+                    "User creation failed: invalid authorization");
+
                 return Unauthorized(CreateError(
                     401,
                     "Invalid authorization token",
@@ -175,6 +199,9 @@ public class AuthController : ControllerBase
 
                 if (!memberExists)
                 {
+                    _logger.LogWarning(
+                        "User creation failed: member not found");
+
                     return BadRequest(CreateError(
                         400,
                         "Member does not exist",
@@ -183,7 +210,9 @@ public class AuthController : ControllerBase
             }
             catch (HttpRequestException)
             {
-                // Handle MemberService communication errors
+                // Log MemberService communication errors
+                _logger.LogError("MemberService unavailable");
+
                 return StatusCode(503, CreateError(
                     503,
                     "MemberService unavailable",
@@ -191,7 +220,9 @@ public class AuthController : ControllerBase
             }
             catch (TaskCanceledException)
             {
-                // Handle MemberService timeout
+                // Log MemberService timeout
+                _logger.LogError("MemberService request timed out");
+
                 return StatusCode(503, CreateError(
                     503,
                     "MemberService request timed out",
@@ -221,11 +252,19 @@ public class AuthController : ControllerBase
             when (ex.WriteError.Category ==
                   ServerErrorCategory.DuplicateKey)
         {
+            _logger.LogWarning(
+                "User creation failed: duplicate email");
+
             return Conflict(CreateError(
                 409,
                 "Email already exists",
                 "EMAIL_TAKEN"));
         }
+
+        // Log successful user creation
+        _logger.LogInformation(
+            "User created successfully with role {Role}",
+            user.Role);
 
         // Return 201 Created without exposing password hash
         return Created($"/api/auth/users/{user.Id}",
@@ -251,6 +290,9 @@ public class AuthController : ControllerBase
 
         if (userId == null)
         {
+            _logger.LogWarning(
+                "User profile request failed: invalid identity");
+
             return Unauthorized(CreateError(
                 401,
                 "Invalid user identity",
@@ -262,11 +304,18 @@ public class AuthController : ControllerBase
 
         if (user == null)
         {
+            _logger.LogWarning(
+                "User profile request failed: user not found");
+
             return Unauthorized(CreateError(
                 401,
                 "User not found",
                 "UNAUTHORIZED"));
         }
+
+        // Log successful profile retrieval
+        _logger.LogInformation(
+            "User profile retrieved successfully");
 
         // Return user information without password hash
         return Ok(new UserResponse
