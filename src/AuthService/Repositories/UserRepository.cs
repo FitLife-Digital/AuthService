@@ -61,4 +61,11 @@ public class UserRepository : IUserRepository
         var result = await _users.DeleteOneAsync(u => u.Id == id);
         return result.DeletedCount > 0;
     }
+
+    // Used by the MemberDeleted listener. Deletes all logins linked to the member.
+    public async Task<long> DeleteByMemberIdAsync(string memberId)
+    {
+        var result = await _users.DeleteManyAsync(u => u.MemberId == memberId);
+        return result.DeletedCount;
+    }
 }

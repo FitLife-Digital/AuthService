@@ -1,7 +1,7 @@
 using AuthService.Domain;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace AuthService.Tests;
+namespace AuthService.Tests.Unit.Domain;
 
 [TestClass]
 public class UserTests

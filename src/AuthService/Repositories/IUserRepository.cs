@@ -9,4 +9,5 @@ public interface IUserRepository
     Task<User?> GetByEmailAsync(string email);
     Task CreateAsync(User user);
     Task<bool> DeleteAsync(string id);
+    Task<long> DeleteByMemberIdAsync(string memberId);
 }

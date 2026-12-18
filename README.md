@@ -125,7 +125,7 @@ Vault must contain a KV v2 secret at mount `secret`, path `jwt` with keys `Issue
 dotnet restore
 dotnet build --no-restore
 
-# Run unit tests
+# Run all tests (see the Tests section for categories)
 dotnet test --no-build --verbosity normal
 
 # Run locally (HTTP: http://localhost:5279, HTTPS: https://localhost:7242)
@@ -150,15 +150,232 @@ docker run -p 5279:8080 \
 
 ## Tests
 
-The test suite (`tests/AuthService.Tests`) uses **MSTest 4.0.2** and **Moq 4.21.0** with method-level parallelization (`MSTestSettings.cs`).
+The test project `tests/AuthService.Tests` uses **MSTest 4.0.2**, **Moq 4.21.0** and **Testcontainers.MongoDb** (for the integration tests). Each test category has its own folder, and each folder has its own namespace (for example `AuthService.Tests.Controllers`).
 
-* **28 unit test methods** (+ 1 empty template placeholder `Test1.cs`):
-  * `AuthControllerTests` (14): login success/wrong password/unknown email, create user/duplicate email/missing `memberId`, `MemberService` `200`/`404`/`503` handling and Bearer token forwarding, `/me`, `GetAllUsers` sorting, and `DeleteUser` (success, `404`, self-delete protection).
-  * `JwtServiceTests` (7): token generation, `role`/`memberId` claims, issuer/audience, 60-minute expiry, and signature validation.
-  * `PasswordServiceTests` (3): BCrypt hashing, valid verification, and wrong password rejection.
-  * `UserTests` (4): valid `Admin`/`Member` creation, missing `memberId` rejection for `Member`, and invalid email rejection.
+### Running the tests
 
-> `AdminSeeder`, `HealthController`, and MongoDB repository integration are not covered by automated tests yet.
+```bash
+# All tests (the integration tests start a MongoDB container, so Docker must be running)
+dotnet test
+
+# Everything except the integration tests (no Docker needed)
+dotnet test --filter "TestCategory!=Integration"
+
+# Only the integration tests
+dotnet test --filter "TestCategory=Integration"
+
+# One category, selected by its folder namespace
+dotnet test --filter "FullyQualifiedName~AuthService.Tests.Controllers"
+```
+
+If Docker is not available, the integration tests are reported as *Inconclusive* instead of failing, so the rest of the suite still runs in any environment.
+
+### Test categories
+
+* **Unit / Domain:** the `User` invariants (email, password hash, role, `memberId` only for members).
+* **Unit / Services:** `JwtService` (claims, lifetime, HS256 signature, issuer and audience validation) and `PasswordService` (BCrypt).
+* **Controllers:** `AuthController` and `HealthController`. The repository, Vault and MongoDB are mocked with Moq, and MemberService is replaced by a stub `HttpMessageHandler`. They check status codes and the error codes in the `ProblemDetails` responses.
+* **Clients:** `MemberServiceClient`, the synchronous call to MemberService: status mapping, URL and Bearer token forwarding.
+* **Security:** checks that only `login` and `health` are public, user administration is Admin-only, and `/me` requires a token.
+* **Validation:** the DataAnnotations on the DTOs and the strict JSON contract (`JsonUnmappedMemberHandling.Disallow`).
+* **Messaging:** the `member.deleted` consumer and handler: ack and nack, retry, idempotency and invalid JSON.
+* **Integration:** `UserRepository` against a real MongoDB 7 container. Covers the unique email index (case-insensitive), `DeleteByMemberIdAsync` and the BSON round-trip of `User`.
+
+| Category | Folder | Test cases |
+|---|---|---|
+| Unit tests – domain model | `tests/.../Unit/Domain/` | 11 |
+| Unit tests – services | `tests/.../Unit/Services/` | 20 |
+| Controller tests | `tests/.../Controllers/` | 36 |
+| HTTP client tests | `tests/.../Clients/` | 7 |
+| Security / authorization tests | `tests/.../Security/` | 7 |
+| Validation and contract tests (DTOs) | `tests/.../Validation/` | 11 |
+| Messaging tests (RabbitMQ) | `tests/.../Messaging/` | 8 |
+| Integration tests (MongoDB via Testcontainers) | `tests/.../Integration/` | 7 |
+| **Total** | | **107** |
+
+### Unit tests – domain model (11)
+
+**`Unit/Domain/UserRulesTests.cs`** – UserRulesTests. Unit tests for the invariants the User constructor enforces.
+
+| Test | Cases |
+|---|---|
+| `Trainer_WithMemberId_ShouldDropMemberId` | 1 |
+| `Admin_WithMemberId_ShouldDropMemberId` | 1 |
+| `Member_WithNonObjectIdMemberId_ShouldFail` | 1 |
+| `BlankPasswordHash_ShouldFail` | 2 |
+| `UndefinedRole_ShouldFail` | 1 |
+| `NewUser_ShouldStoreValuesAndCreatedAt` | 1 |
+
+**`Unit/Domain/UserTests.cs`** – UserTests
+
+| Test | Cases |
+|---|---|
+| `CreateAdmin_ShouldSucceed` | 1 |
+| `CreateMember_ShouldHaveMemberId` | 1 |
+| `CreateMember_WithoutMemberId_ShouldFail` | 1 |
+| `CreateUser_WithInvalidEmail_ShouldFail` | 1 |
+
+### Unit tests – services (20)
+
+**`Unit/Services/JwtServiceEdgeCaseTests.cs`** – JwtServiceEdgeCaseTests. Unit tests for the claims and signature checks other services depend on.
+
+| Test | Cases |
+|---|---|
+| `Token_ShouldContainSubjectAndEmail` | 1 |
+| `Token_ShouldUseHs256` | 1 |
+| `Token_ShouldNotContainPasswordHash` | 1 |
+| `Token_SignedWithOtherSecret_ShouldFailValidation` | 1 |
+| `Token_WithWrongIssuer_ShouldFailValidation` | 1 |
+| `Trainer_ShouldGetTrainerRoleAndNoMemberId` | 1 |
+
+**`Unit/Services/JwtServiceTests.cs`** – JwtServiceTests
+
+| Test | Cases |
+|---|---|
+| `GenerateToken_ShouldReturnToken` | 1 |
+| `GenerateToken_ShouldContainCorrectRole` | 1 |
+| `GenerateToken_MemberShouldContainMemberId` | 1 |
+| `GenerateToken_AdminShouldNotContainMemberId` | 1 |
+| `GenerateToken_ShouldContainIssuerAndAudience` | 1 |
+| `GenerateToken_ShouldExpireAfter60Minutes` | 1 |
+| `GenerateToken_ShouldHaveValidSignature` | 1 |
+
+**`Unit/Services/PasswordServiceEdgeCaseTests.cs`** – PasswordServiceEdgeCaseTests. Unit tests for BCrypt hashing behaviour that the login flow relies on.
+
+| Test | Cases |
+|---|---|
+| `SamePassword_ShouldProduceDifferentHashes` | 1 |
+| `Hash_ShouldBeBCryptFormat` | 1 |
+| `Verify_ShouldBeCaseSensitive` | 1 |
+| `Verify_UnicodePassword_ShouldWork` | 1 |
+
+**`Unit/Services/PasswordServiceTests.cs`** – PasswordServiceTests
+
+| Test | Cases |
+|---|---|
+| `HashPassword_ShouldNotReturnPlainText` | 1 |
+| `CorrectPassword_ShouldBeVerified` | 1 |
+| `WrongPassword_ShouldBeRejected` | 1 |
+
+### Controller tests (36)
+
+**`Controllers/AuthControllerEdgeCaseTests.cs`** – AuthControllerEdgeCaseTests. Controller tests for validation branches, error codes and the member-verification paths not covered in AuthControllerTests.
+
+| Test | Cases |
+|---|---|
+| `Login_PasswordOver72Bytes_ShouldReturnValidationError` | 1 |
+| `Login_Success_ShouldReturnBearerTokenFor3600Seconds` | 1 |
+| `Login_UnknownEmailAndWrongPassword_ShouldGiveSameErrorCode` | 1 |
+| `CreateUser_UndefinedRole_ShouldReturnValidationError` | 1 |
+| `CreateUser_MissingRole_ShouldReturnValidationError` | 1 |
+| `CreateUser_PasswordOver72Bytes_ShouldReturnValidationError` | 1 |
+| `CreateUser_MalformedMemberId_ShouldReturnValidationError` | 1 |
+| `CreateUser_DuplicateEmail_ShouldReturnEmailTaken` | 1 |
+| `CreateMember_WithoutBearerHeader_ShouldReturnUnauthorized` | 1 |
+| `CreateMember_WithNonBearerScheme_ShouldReturnUnauthorized` | 1 |
+| `CreateMember_MemberServiceTimeout_ShouldReturn503` | 1 |
+| `CreateMember_UnknownMember_ShouldReturnMemberNotFound` | 1 |
+| `CreateTrainer_ShouldNotCallMemberService` | 1 |
+| `CreateUser_ShouldStoreHashedPassword` | 1 |
+| `CreateUser_ResponseShouldPointToNewUser` | 1 |
+| `Me_WithoutSubject_ShouldReturnUnauthorized` | 1 |
+| `Me_DeletedUser_ShouldReturnUnauthorized` | 1 |
+| `DeleteUser_OwnAccount_ShouldNotTouchRepository` | 1 |
+
+**`Controllers/AuthControllerTests.cs`** – AuthControllerTests
+
+| Test | Cases |
+|---|---|
+| `Login_WithCorrectPassword_ShouldReturnOk` | 1 |
+| `Login_WithWrongPassword_ShouldReturnUnauthorized` | 1 |
+| `Login_WithUnknownEmail_ShouldReturnUnauthorized` | 1 |
+| `CreateUser_WithDuplicateEmail_ShouldReturnConflict` | 1 |
+| `CreateUser_WithValidData_ShouldReturnCreated` | 1 |
+| `CreateMember_WithoutMemberId_ShouldReturnBadRequest` | 1 |
+| `Me_WithValidUser_ShouldReturnOk` | 1 |
+| `CreateMember_WithExistingMemberId_ShouldReturnCreated` | 1 |
+| `CreateMember_WithUnknownMemberId_ShouldReturnBadRequest` | 1 |
+| `CreateMember_WhenMemberServiceUnavailable_ShouldReturn503` | 1 |
+| `GetAllUsers_ShouldReturnSortedUserResponses` | 1 |
+| `DeleteUser_WithExistingOtherUser_ShouldReturnNoContent` | 1 |
+| `DeleteUser_WithUnknownUser_ShouldReturnNotFound` | 1 |
+| `DeleteUser_OwnAccount_ShouldReturnBadRequest` | 1 |
+
+**`Controllers/HealthControllerTests.cs`** – HealthControllerTests. Controller tests for /health: 200 only when MongoDB and Vault both answer.
+
+| Test | Cases |
+|---|---|
+| `Health_AllDependenciesUp_ShouldReturnHealthy` | 1 |
+| `Health_MongoDown_ShouldReturn503` | 1 |
+| `Health_VaultDown_ShouldReturn503` | 1 |
+| `Health_ShouldReadJwtSecretFromSecretMount` | 1 |
+
+### HTTP client tests (7)
+
+**`Clients/MemberServiceClientTests.cs`** – MemberServiceClientTests. HTTP client tests: MemberServiceClient against a stub message handler, covering the synchronous AuthService -> MemberService call.
+
+| Test | Cases |
+|---|---|
+| `MemberExists_Ok_ShouldReturnTrue` | 1 |
+| `MemberExists_NotFound_ShouldReturnFalse` | 1 |
+| `MemberExists_ErrorStatus_ShouldThrow` | 3 |
+| `MemberExists_ShouldCallMemberEndpointWithGet` | 1 |
+| `MemberExists_ShouldForwardAdminTokenAsBearer` | 1 |
+
+### Security / authorization tests (7)
+
+**`Security/RoleAuthorizationTests.cs`** – RoleAuthorizationTests. Security tests: only login and health are public; user administration is Admin-only; /me needs any valid token.
+
+| Test | Cases |
+|---|---|
+| `UserAdministration_ShouldRequireAdmin` | 3 |
+| `Login_ShouldAllowAnonymous` | 1 |
+| `Health_ShouldAllowAnonymous` | 1 |
+| `Me_ShouldRequireAuthenticationWithoutRole` | 1 |
+| `OnlyLoginAndHealth_ShouldBePublic` | 1 |
+
+### Validation and contract tests (DTOs) (11)
+
+**`Validation/RequestValidationTests.cs`** – RequestValidationTests. Validation tests: DataAnnotations on the request DTOs (applied by [ApiController] before the action runs) and the strict JSON contract.
+
+| Test | Cases |
+|---|---|
+| `Login_Valid_ShouldPass` | 1 |
+| `Login_InvalidEmail_ShouldFail` | 1 |
+| `Login_PasswordShorterThan8_ShouldFail` | 1 |
+| `CreateUser_MissingRole_ShouldFail` | 1 |
+| `CreateUser_MemberIdNotLowercaseObjectId_ShouldFail` | 3 |
+| `CreateUser_ValidMember_ShouldPass` | 1 |
+| `LoginJson_WithUnknownProperty_ShouldBeRejected` | 1 |
+| `CreateUserJson_WithUnknownProperty_ShouldBeRejected` | 1 |
+| `UserResponse_ShouldNotExposePasswordHash` | 1 |
+
+### Messaging tests (RabbitMQ) (8)
+
+**`Messaging/MemberDeletedTests.cs`** – MemberDeletedTests. Messaging tests for the member.deleted consumer: a deleted member must not be able to log in (acceptance test T10). Messages use MemberService's format.
+
+| Test | Cases |
+|---|---|
+| `ValidMessage_DeletesLoginAndAcks` | 1 |
+| `SameEventTwice_SecondTimeFindsNothing_StillAcks` | 1 |
+| `InvalidMessage_IsRejected_AndNothingIsDeleted` | 3 |
+| `NotJson_IsRejected` | 1 |
+| `DatabaseDown_IsRetried` | 1 |
+| `Handler_DeletesLoginsForTheMember` | 1 |
+
+### Integration tests (MongoDB via Testcontainers) (7)
+
+**`Integration/UserRepositoryIntegrationTests.cs`** – UserRepositoryIntegrationTests. Integration tests: UserRepository against a real MongoDB in Docker (Testcontainers). Marked Inconclusive when Docker is unavailable.
+
+| Test | Cases |
+|---|---|
+| `Create_ThenGetById_ShouldRoundTripAllFields` | 1 |
+| `GetByEmail_ShouldIgnoreCase` | 1 |
+| `Create_DuplicateEmailDifferentCase_ShouldBeRejectedByIndex` | 1 |
+| `GetAll_ShouldReturnEveryUser` | 1 |
+| `Delete_Existing_ShouldReturnTrue_Unknown_ShouldReturnFalse` | 1 |
+| `DeleteByMemberId_ShouldRemoveOnlyThatMembersLogins` | 1 |
+| `DeleteByMemberId_Unknown_ShouldReturnZero` | 1 |
 
 ## CI/CD
 
@@ -174,7 +391,7 @@ AuthService/
 ├── .github/workflows/ci.yml
 ├── src/AuthService/
 │   ├── Clients/             # MemberServiceClient
-│   ├── Controllers/         # AuthController, HealthController (+ template WeatherForecastController)
+│   ├── Controllers/         # AuthController, HealthController
 │   ├── Domain/              # Role, User
 │   ├── Dtos/                # LoginRequest, CreateUserRequest, TokenResponse, UserResponse
 │   ├── Repositories/        # IUserRepository, UserRepository (MongoDB)
@@ -182,6 +399,14 @@ AuthService/
 │   ├── NLog.config
 │   └── Program.cs
 ├── tests/AuthService.Tests/
+│   ├── Unit/Domain/         # User rules
+│   ├── Unit/Services/       # JwtService, PasswordService
+│   ├── Controllers/         # AuthController, HealthController
+│   ├── Clients/             # MemberServiceClient
+│   ├── Security/            # [Authorize] / [AllowAnonymous] policy
+│   ├── Validation/          # DTO validation, JSON contract
+│   ├── Messaging/           # member.deleted consumer
+│   └── Integration/         # UserRepository + MongoDB (Testcontainers)
 ├── Dockerfile
 └── AuthService.slnx
 ```
@@ -190,7 +415,6 @@ AuthService/
 
 * **Vault TLS validation:** `Program.cs` unconditionally sets `ServerCertificateCustomValidationCallback = ... => true` to accept Vault's self-signed development certificate. Replace with a trusted CA certificate in production.
 * **Index creation per request:** `UserRepository` is registered as `Scoped` and calls `_users.Indexes.CreateOne(...)` in its constructor, issuing a synchronous index command on every request scope. Moving index creation to startup (singleton or `IHostedService`) avoids unnecessary overhead.
-* **Template leftovers exposed:** `WeatherForecastController.cs` leaves an unauthenticated `GET /WeatherForecast` endpoint active, alongside `WeatherForecast.cs`, `AuthService.http` (targeting `/weatherforecast/`), and empty `Test1.cs`.
 * **No token revocation or refresh tokens:** Tokens expire after 60 minutes. While `GET /api/auth/me` returns `401` if a user is deleted from MongoDB, downstream services validate JWTs statelessly until expiry.
 * **No login rate limiting:** `POST /api/auth/login` has no built-in throttling or lockout against brute-force attempts.
 * **Error response `Detail` omitted:** `AuthController.CreateError` populates `title`, `type`, `status`, and `code`, leaving `detail` unset.

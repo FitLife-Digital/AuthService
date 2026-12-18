@@ -1,7 +1,7 @@
 using AuthService.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace AuthService.Tests;
+namespace AuthService.Tests.Unit.Services;
 
 [TestClass]
 public class PasswordServiceTests
