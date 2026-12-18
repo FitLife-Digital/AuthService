@@ -6,7 +6,7 @@ using Microsoft.IdentityModel.Tokens;
 using MongoDB.Bson;
 using System.Text;
 
-namespace AuthService.Tests;
+namespace AuthService.Tests.Unit.Services;
 
 [TestClass]
 public class JwtServiceTests

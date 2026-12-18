@@ -1,6 +1,10 @@
 @AuthService_HostAddress = http://localhost:5279
 
-GET {{AuthService_HostAddress}}/weatherforecast/
-Accept: application/json
+### Health
+GET {{AuthService_HostAddress}}/health
 
-###
+### Login as the seeded admin
+POST {{AuthService_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "admin@fitlife.dk", "password": "<admin password>" }
