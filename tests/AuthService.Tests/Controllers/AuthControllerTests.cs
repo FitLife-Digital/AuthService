@@ -14,7 +14,7 @@ using System.Net;
 using AuthService.Clients;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace AuthService.Tests;
+namespace AuthService.Tests.Controllers;
 
 [TestClass]
 public class AuthControllerTests
@@ -419,7 +419,7 @@ public class AuthControllerTests
         var ok = (OkObjectResult)result;
         var response = (List<UserResponse>)ok.Value!;
 
-        Assert.AreEqual(2, response.Count);
+        Assert.HasCount(2, response);
         Assert.AreEqual("member@fitlife.dk", response[0].Email);
         Assert.AreEqual(Role.Member, response[0].Role);
         Assert.AreEqual(memberId, response[0].MemberId);

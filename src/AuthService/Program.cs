@@ -9,6 +9,7 @@ using VaultSharp;
 using VaultSharp.V1.AuthMethods.Token;
 using VaultSharp.V1.Commons;
 using AuthService.Clients;
+using AuthService.Messaging;
 using NLog;
 using NLog.Web;
 
@@ -29,12 +30,12 @@ try
 
     // Connect to Vault
     string vaultToken = builder.Configuration["VAULT_TOKEN"]
-        ?? throw new InvalidOperationException("VAULT_TOKEN mangler");
+        ?? throw new InvalidOperationException("VAULT_TOKEN is missing");
 
     string vaultAddr = builder.Configuration["VAULT_ADDR"]
-        ?? throw new InvalidOperationException("VAULT_ADDR mangler");
+        ?? throw new InvalidOperationException("VAULT_ADDR is missing");
 
-    // Accepter Vaults selvsignerede certifikat (kun i udvikling)
+    // Accept Vault's self-signed certificate (development only)
     var httpClientHandler = new HttpClientHandler();
     httpClientHandler.ServerCertificateCustomValidationCallback =
         (message, cert, chain, errors) => true;
@@ -85,6 +86,12 @@ try
     // Dependency injection
     builder.Services.AddScoped<IUserRepository, UserRepository>();
     builder.Services.AddScoped<PasswordService>();
+
+    // Listen for MemberDeleted from MemberService and delete the member's login
+    builder.Services.Configure<RabbitMqSettings>(builder.Configuration.GetSection(RabbitMqSettings.SectionName));
+    builder.Services.AddSingleton<IMemberDeletedHandler, MemberDeletedHandler>();
+    builder.Services.AddSingleton<MemberDeletedMessageProcessor>();
+    builder.Services.AddHostedService<MemberDeletedConsumer>();
 
     // Configure HTTP communication with MemberService
     builder.Services.AddHttpClient<MemberServiceClient>(client =>
